@@ -1,0 +1,6 @@
+{
+  "name": "Candy!",
+  "description": "A 100% offline 2.5D confectionery puzzle game by znraznra",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

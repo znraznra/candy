@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Candy!</string>
+    <string name="parlor_subtitle">Magical Confectionery Parlor</string>
+    <string name="menu_classic">Classic Arcade</string>
+    <string name="menu_timed">Timed Sugar Rush</string>
+    <string name="menu_endless">Endless Relaxation</string>
+    <string name="menu_daily">Daily Puzzle Challenge</string>
+    <string name="menu_scores">High Scores &amp; Trophies</string>
+    <string name="menu_settings">Parlor &amp; About</string>
+    <string name="developer_credit">Crafted by znraznra</string>
+    <string name="project_label">Project: candy</string>
+    <string name="app_id_label">Package: com.znraznra.candy</string>
+    <string name="cd_back_button">Navigate back</string>
+    <string name="cd_reset_board">Restart current game</string>
+    <string name="cd_pause_game">Pause game</string>
+    <string name="cd_booster_mallet">Candy Mallet booster</string>
+    <string name="cd_booster_shuffle">Sugar Shuffle booster</string>
+    <string name="cd_booster_extra">Extra moves or time booster</string>
+</resources>
