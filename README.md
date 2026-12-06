@@ -25,7 +25,7 @@
 
 ## About
 
-**Candy!** (`com.znraznra.candy`) is a cozy, 100% offline 3D confectionery group-collapse puzzle game built by **znraznra**. Set inside a **Magical Fantasy Kingdom** candy parlor with a **Pastel Macaron Dream** default palette, it pairs rolling frosting hills, floating pastries, peppermint-trimmed trays, and extruded 3D candy-shop lettering with snappy cluster-crunching gameplay.
+**Candy!** (`com.znraznra.candy`) is a cozy, 100% offline 3D confectionery line-sliding puzzle game built by **znraznra**, inspired by classic **Super Candy Cruncher** arcade puzzles. Set inside a **Magical Fantasy Kingdom** candy parlor with a **Pastel Macaron Dream** default palette, it pairs rolling frosting hills, floating pastries, peppermint-trimmed trays, and extruded 3D candy-shop lettering with fast, strategic 6×6 row-and-column sliding gameplay.
 
 Engineered strictly to load and run smoothly even on **512 MB RAM budget devices**, **Candy!** renders every candy piece, parlor backdrop, and audio chime procedurally—delivering 60 FPS volumetric 3D depth without heavy texture packs, 3D mesh engines, or network dependencies.
 
@@ -33,21 +33,23 @@ Engineered strictly to load and run smoothly even on **512 MB RAM budget devices
 
 ## Features
 
-- **10 Sculpted 3D Confections & Rotating Assortments:**
-  - Includes **Cherry Jelly Beans**, **Tangerine Hard Drops**, **Sunny Lemon Drops**, **Mint Pillow Caramels**, **Royal Grape Clusters**, **Blueberry Bonbons**, **Tri-Color Candy Corn**, **Black Licorice Coils**, **Peach Gumdrop Hearts**, and **Swirl Taffies**.
-  - Early stages deal 5–6 flavors for satisfying big clusters, while higher levels and Daily Challenges rotate in extra candy varieties.
+- **Classic Super Candy Cruncher 6×6 Sliding Mechanics:**
+  - Tap or swipe any candy (or segment of candies) in the same row or column as the open space to slide them into alignment.
+  - Complete a full horizontal row or vertical column of **6 matching candies** to crunch the line, score combos, and decrement your **"To Go"** counter!
+- **10 Sculpted 3D Confections, Wildcards & Black Licorice Blockers:**
+  - Features **Cherry Jelly Beans**, **Tangerine Hard Drops**, **Sunny Lemon Drops**, **Mint Pillow Caramels**, **Royal Grape Clusters**, **Blueberry Bonbons**, **Tri-Color Candy Corn**, **Peach Gumdrop Hearts**, **Swirl Taffies**, and **Black Licorice Coils** (unmatchable obstacles introduced in higher stages).
+  - **Rainbow Sprinkle Truffles** act as Wildcards matching any candy flavor in a row or column, while **Striped** and **Wrapped** power-candies blast extra lines and clear adjacent Black Licorice blockers.
 - **Four Complete Game Modes:**
-  - **Classic Arcade:** Level-based progression (`10×10`, scaling to `12×12` at Level 4+) with 3-star score thermometers, move budgets, leftward column-collapse, and Clean Tray bonuses.
-  - **Timed Sugar Rush:** 75-second arcade sprint with continuous top refills, bonus seconds on big clusters, and up to `4x` Fever combo multipliers.
-  - **Endless Relaxation:** Cozy zero-pressure parlor mode with infinite moves, smooth refills, and automatic reshuffles.
-  - **Daily Puzzle Challenge:** Deterministic date-seeded daily board (`YYYY-MM-DD`) tracking 3-star ratings and best scores locally.
-- **Special Power-Candies & Bespoke Combo Callouts:**
-  - Crunching clusters of **5–6**, **7–8**, or **9+** candies crafts **Striped Candies** (row/column blast), **Wrapped Bonbon Bombs** (3×3 blast), and **Rainbow Sprinkle Truffles** (clears an entire flavor).
-  - Escalating 3D parlor callout banners celebrate every crunch: `Tasty!` → `Sweet!` → `Yummy!` → `Sugar Rush!` → `Bonbon Blast!` → `Master Baker!`.
+  - **Classic Arcade:** Level-based `6×6` progression (`To Go` lines objective) against an animated burning **Red Licorice Fuse Timer**, introducing extra candy flavors and Black Licorice obstacles as you climb levels.
+  - **Timed Sugar Rush:** 75-second arcade sprint where every crunched line feeds extra seconds back onto the Red Licorice timer and builds up to `4x` Fever multipliers.
+  - **Endless Relaxation:** Cozy zero-timer `6×6` candy sliding parlor with infinite play.
+  - **Daily Puzzle Challenge:** Deterministic date-seeded `6×6` daily puzzle (`YYYY-MM-DD`) with a fixed slide budget and 3-star local records.
+- **Escalating Parlor Callouts & Boosters:**
+  - Celebrates crunches and multi-line chains with 3D banners (`Tasty!` → `Sweet!` → `Yummy!` → `Sugar Rush!` → `Bonbon Blast!` → `Master Baker!`) and tactical **Mallet**, **Shuffle**, and **+15s / +10 Slides** boosters.
 - **7-Day Daily Login Bonus Calendar:**
-  - A Magical Fantasy visual calendar awards daily login streaks with **Candy Mallets**, **Sugar Shuffles**, **Extra Moves/Time**, and **Starter Power-Candies** stored in your Parlor Pantry.
+  - A Magical Fantasy visual calendar awards daily login streaks with **Candy Mallets**, **Sugar Shuffles**, **Extra Boosts**, and **Starter Power-Candies** stored in your Parlor Pantry.
 - **Cozy Synthesized Audio & Haptics:**
-  - Lifecycle-aware `CandyAudioManager` synthesizes a gentle Pastel Macaron music-box waltz (BGM) and musical pentatonic pop chimes (SFX) directly into compact PCM buffers, paired with tactile haptic feedback.
+  - Lifecycle-aware `CandyAudioManager` synthesizes a gentle Pastel Macaron music-box waltz (BGM) and crisp slide/crunch chimes (SFX) directly into compact PCM buffers, paired with tactile haptic feedback.
 - **Themes & Accessibility:**
   - Live-switchable themes: **Pastel Macaron Dream**, **Strawberry Parlor**, **Midnight Neon Arcade**, and **High-Contrast Citrus Shop**.
   - Dedicated accessibility toggles: **Color-Blind Candy Symbols** (distinct geometric marks embossed on every candy), **High-Contrast Candy Outlines**, and **Reduced Motion**.
@@ -59,9 +61,9 @@ Engineered strictly to load and run smoothly even on **512 MB RAM budget devices
 ## How to Play
 
 1. **Pick a Mode or Claim Daily Treats:** Choose any of the four modes on the home screen, or open the **Daily Login Calendar** to claim today's boosters and starter power-candies.
-2. **Tap Connected Clusters:** Press any group of **2 or more** matching candies to preview the cluster with a 3D z-lift, then release to crunch them and earn quadratic combo points (`n * (n - 1) * 10`).
-3. **Chain Power-Candies & Boosters:** Craft and trigger Striped Candies, Wrapped Bombs, and Rainbow Truffles—or activate **Mallet**, **Shuffle**, and **+5 Moves / +15s** from the booster bar.
-4. **Customize Your Parlor:** Tap the **Settings** gear button (top-right or bottom menu) to toggle cozy background music, SFX, haptics, Color-Blind Mode, Reduced Motion, or switch candy shop themes.
+2. **Slide Rows & Columns:** Tap or swipe any candy in the same row or column as the empty space to slide that line of candies into the gap.
+3. **Complete Full Lines of 6:** Align 6 matching candies horizontally or vertically (using **Rainbow Truffle** wildcards when handy, and routing around **Black Licorice** blockers) to crunch the line before the **Red Licorice Fuse** burns out!
+4. **Use Boosters & Customize Your Parlor:** Smash pesky Black Licorice with the **Mallet**, scramble with **Shuffle**, add **+15s** to the licorice fuse, or open **Settings** to customize audio, haptics, Color-Blind Mode, or themes.
 
 ---
 

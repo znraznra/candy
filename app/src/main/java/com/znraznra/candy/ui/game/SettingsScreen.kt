@@ -177,14 +177,14 @@ fun SettingsScreen(viewModel: GameViewModel) {
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
-                                selected = viewModel.preferredGridSize == 10,
-                                onClick = { viewModel.setGridSize(10) },
-                                label = { Text("10×10") }
+                                selected = viewModel.preferredGridSize == 6,
+                                onClick = { viewModel.setGridSize(6) },
+                                label = { Text("6×6") }
                             )
                             FilterChip(
-                                selected = viewModel.preferredGridSize == 12,
-                                onClick = { viewModel.setGridSize(12) },
-                                label = { Text("12×12") }
+                                selected = viewModel.preferredGridSize == 7,
+                                onClick = { viewModel.setGridSize(7) },
+                                label = { Text("7×7") }
                             )
                         }
                     }

@@ -171,6 +171,11 @@ class CandyAudioManager {
         playTone(freq = 680f, durationMs = 45, harmonic = false, gain = 5200f)
     }
 
+    fun playSlide() {
+        if (!sfxEnabled) return
+        playTone(freq = 440f, durationMs = 34, harmonic = false, gain = 3600f)
+    }
+
     fun playCrunch(clusterSize: Int, comboStreak: Int) {
         if (!sfxEnabled) return
         val noteIdx = (comboStreak.coerceAtLeast(0) + (clusterSize / 3)).coerceAtMost(pentatonicHz.lastIndex)

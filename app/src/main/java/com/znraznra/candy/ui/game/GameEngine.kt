@@ -13,15 +13,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
 enum class GameMode(val title: String, val tagline: String) {
-    CLASSIC("Classic Arcade", "Clear clusters & climb parlor levels"),
-    TIMED("Timed Sugar Rush", "75s sprint with fever multipliers"),
-    ENDLESS("Endless Relaxation", "Cozy zero-pressure candy shop"),
-    DAILY("Daily Puzzle Challenge", "Today's curated 3-star confection")
+    CLASSIC("Classic Arcade", "Slide lines of 6 before the fuse burns out"),
+    TIMED("Timed Sugar Rush", "75s licorice fuse blitz with multipliers"),
+    ENDLESS("Endless Relaxation", "Cozy zero-timer candy sliding parlor"),
+    DAILY("Daily Puzzle Challenge", "Today's curated 6x6 confection puzzle")
 }
 
 enum class ActiveBooster {
@@ -59,6 +60,8 @@ data class FloatingScorePopup(
 )
 
 data class CrunchOutcome(
+    val didSlide: Boolean,
+    val linesCleared: Int,
     val crunchedCount: Int,
     val pointsAwarded: Int,
     val comboLabel: String,
@@ -68,16 +71,30 @@ data class CrunchOutcome(
     val unlockedAchievementIds: List<String>
 )
 
+/**
+ * Super Candy Cruncher core puzzle engine:
+ * - 6x6 (or 7x7) board with one open empty space.
+ * - Slide any candy (or segment of candies) in the same row or column toward the empty space.
+ * - Complete an entire horizontal row or vertical column of matching candies to crunch it!
+ * - Rainbow Sprinkle Truffles act as Wildcards matching any candy flavor.
+ * - Black Licorice Coils are unmatchable obstacles that must be slid around or blasted with power-candies/Mallet.
+ * - Red Licorice Fuse Timer burns down in Classic Arcade & Timed Sugar Rush.
+ */
 class GameEngine {
     var mode by mutableStateOf(GameMode.CLASSIC)
         private set
 
-    var rows by mutableIntStateOf(10)
+    var rows by mutableIntStateOf(6)
         private set
-    var cols by mutableIntStateOf(10)
+    var cols by mutableIntStateOf(6)
         private set
 
-    var grid: Array<Array<CandyItem?>> = Array(10) { Array(10) { null } }
+    var grid: Array<Array<CandyItem?>> = Array(6) { Array(6) { null } }
+        private set
+
+    var emptyRow by mutableIntStateOf(3)
+        private set
+    var emptyCol by mutableIntStateOf(4)
         private set
 
     var gridVersion by mutableIntStateOf(0)
@@ -89,10 +106,19 @@ class GameEngine {
     var level by mutableIntStateOf(1)
         private set
 
-    var movesLeft by mutableIntStateOf(25)
+    var linesToGo by mutableIntStateOf(3)
         private set
 
-    var timeLeftSeconds by mutableIntStateOf(75)
+    var linesClearedSession by mutableIntStateOf(0)
+        private set
+
+    var movesLeft by mutableIntStateOf(40)
+        private set
+
+    var timeLeftSeconds by mutableIntStateOf(80)
+        private set
+
+    var maxTimeSeconds by mutableIntStateOf(80)
         private set
 
     var comboStreak by mutableIntStateOf(0)
@@ -101,7 +127,7 @@ class GameEngine {
     var feverMultiplier by mutableIntStateOf(1)
         private set
 
-    var maxClusterCrunched by mutableIntStateOf(0)
+    var maxLinesInSingleMove by mutableIntStateOf(0)
         private set
 
     var currentComboLabel by mutableStateOf("")
@@ -110,11 +136,11 @@ class GameEngine {
     var comboBannerToken by mutableIntStateOf(0)
         private set
 
-    var star1Target by mutableIntStateOf(1200)
+    var star1Target by mutableIntStateOf(1500)
         private set
-    var star2Target by mutableIntStateOf(2400)
+    var star2Target by mutableIntStateOf(2800)
         private set
-    var star3Target by mutableIntStateOf(3800)
+    var star3Target by mutableIntStateOf(4200)
         private set
 
     var isStageCleared by mutableStateOf(false)
@@ -139,6 +165,9 @@ class GameEngine {
     var selectedCluster by mutableStateOf<Set<Pair<Int, Int>>>(emptySet())
         private set
 
+    var emptyPulseToken by mutableIntStateOf(0)
+        private set
+
     var boardTiltX by mutableFloatStateOf(0f)
         private set
     var boardTiltY by mutableFloatStateOf(0f)
@@ -150,14 +179,21 @@ class GameEngine {
     var dailyDateKey by mutableStateOf("")
         private set
 
-    private var activeAssortment: List<CandyFlavor> = CandyFlavor.entries.take(6)
+    private var activeAssortment: List<CandyFlavor> = listOf(
+        CandyFlavor.GRAPE_CLUSTER,
+        CandyFlavor.CANDY_CORN,
+        CandyFlavor.CHERRY_BEAN
+    )
     private var rng: Random = Random.Default
     private var nextId = 1000L
-    private var totalCrunchedLifetime = 0
+    private var totalLinesLifetime = 0
+    private var totalLicoriceCleared = 0
+
+    private val regularFlavors = CandyFlavor.entries.filter { it != CandyFlavor.LICORICE_COIL }
 
     fun startNewSession(
         selectedMode: GameMode,
-        preferredGridSize: Int = 10,
+        preferredGridSize: Int = 6,
         startLevel: Int = 1,
         carryScore: Int = 0,
         bonusMallets: Int = 0,
@@ -185,13 +221,13 @@ class GameEngine {
             malletCharges = 3 + bonusMallets
             shuffleCharges = 2 + bonusShuffles
             extraCharges = 1 + bonusExtras
-            maxClusterCrunched = 0
+            maxLinesInSingleMove = 0
+            linesClearedSession = 0
         }
 
         val size = when (selectedMode) {
-            GameMode.CLASSIC -> if (startLevel >= 4) 12 else preferredGridSize.coerceIn(10, 12)
-            GameMode.DAILY -> 10
-            else -> preferredGridSize.coerceIn(10, 12)
+            GameMode.DAILY -> 6
+            else -> preferredGridSize.coerceIn(6, 7)
         }
         rows = size
         cols = size
@@ -208,48 +244,38 @@ class GameEngine {
         activeAssortment = pickAssortment(selectedMode, startLevel, rng)
         setupTargets(selectedMode, startLevel, carryScore)
 
+        linesToGo = when (selectedMode) {
+            GameMode.CLASSIC -> when (startLevel) {
+                1 -> 3
+                2 -> 4
+                3 -> 4
+                4 -> 5
+                5 -> 5
+                else -> (5 + (startLevel - 5) / 2).coerceAtMost(8)
+            }
+            GameMode.DAILY -> 4
+            GameMode.TIMED, GameMode.ENDLESS -> 0
+        }
+
         movesLeft = when (selectedMode) {
-            GameMode.CLASSIC -> (24 + (startLevel - 1) * 2).coerceAtMost(34)
-            GameMode.DAILY -> 28
+            GameMode.DAILY -> 45
             else -> 999
         }
-        timeLeftSeconds = 75
 
-        populateBoard()
+        val timerSecs = when (selectedMode) {
+            GameMode.CLASSIC -> (80 + (startLevel - 1) * 5).coerceAtMost(110)
+            GameMode.TIMED -> 75
+            else -> 0
+        }
+        maxTimeSeconds = timerSecs
+        timeLeftSeconds = timerSecs
+
+        populateBoard(licoriceCount = targetLicoriceCount(selectedMode, startLevel))
         if (startLevel == 1) {
             placeStarterPowerCandies(stripedStarters, wrappedStarters, rainbowStarters)
         }
-        ensurePlayableBoard()
+        ensureSolvableBoard()
         gridVersion++
-    }
-
-    private fun placeStarterPowerCandies(striped: Int, wrapped: Int, rainbow: Int) {
-        val powersToPlace = mutableListOf<SpecialPower>()
-        repeat(striped.coerceAtMost(3)) {
-            powersToPlace.add(if (rng.nextBoolean()) SpecialPower.STRIPED_H else SpecialPower.STRIPED_V)
-        }
-        repeat(wrapped.coerceAtMost(2)) {
-            powersToPlace.add(SpecialPower.WRAPPED_BOMB)
-        }
-        repeat(rainbow.coerceAtMost(2)) {
-            powersToPlace.add(SpecialPower.RAINBOW_TRUFFLE)
-        }
-        if (powersToPlace.isEmpty()) return
-
-        val coords = mutableListOf<Pair<Int, Int>>()
-        for (r in 1 until rows - 1) {
-            for (c in 1 until cols - 1) {
-                coords.add(r to c)
-            }
-        }
-        coords.shuffle(rng)
-        powersToPlace.forEachIndexed { idx, power ->
-            if (idx < coords.size) {
-                val (r, c) = coords[idx]
-                val existing = grid[r][c] ?: return@forEachIndexed
-                grid[r][c] = existing.copy(power = power, bouncePhase = 1f)
-            }
-        }
     }
 
     fun nextClassicStage() {
@@ -287,15 +313,20 @@ class GameEngine {
         if (isPaused || isGameOver || isStageCleared || extraCharges <= 0) return false
         extraCharges--
         when (mode) {
-            GameMode.TIMED -> timeLeftSeconds += 15
-            GameMode.CLASSIC, GameMode.DAILY -> movesLeft += 5
-            GameMode.ENDLESS -> shuffleRemainingCandies()
+            GameMode.CLASSIC, GameMode.TIMED -> {
+                timeLeftSeconds += 15
+                if (timeLeftSeconds > maxTimeSeconds) maxTimeSeconds = timeLeftSeconds
+            }
+            GameMode.DAILY -> movesLeft += 10
+            GameMode.ENDLESS -> spawnHelpfulRainbowWildcard()
         }
+        gridVersion++
         return true
     }
 
     fun tickTimerSecond(): Boolean {
-        if (mode != GameMode.TIMED || isPaused || isGameOver || isStageCleared) return false
+        val usesTimer = mode == GameMode.CLASSIC || mode == GameMode.TIMED
+        if (!usesTimer || isPaused || isGameOver || isStageCleared) return false
         if (timeLeftSeconds > 0) {
             timeLeftSeconds--
             if (timeLeftSeconds <= 0) {
@@ -306,6 +337,12 @@ class GameEngine {
         return false
     }
 
+    fun canSlideCell(row: Int, col: Int): Boolean {
+        if (row !in 0 until rows || col !in 0 until cols) return false
+        if (row == emptyRow && col == emptyCol) return false
+        return row == emptyRow || col == emptyCol
+    }
+
     fun updatePressPreview(row: Int?, col: Int?, normX: Float = 0.5f, normY: Float = 0.5f) {
         if (row == null || col == null || isPaused || isGameOver || isStageCleared) {
             selectedCluster = emptySet()
@@ -313,150 +350,395 @@ class GameEngine {
             boardTiltY = 0f
             return
         }
-        boardTiltY = (normX - 0.5f) * 5.5f
-        boardTiltX = -(normY - 0.5f) * 5.5f
+        boardTiltY = (normX - 0.5f) * 5.0f
+        boardTiltX = -(normY - 0.5f) * 5.0f
 
         val tapped = grid.getOrNull(row)?.getOrNull(col)
         if (tapped == null) {
             selectedCluster = emptySet()
             return
         }
-        if (activeBooster == ActiveBooster.MALLET || tapped.power != SpecialPower.NONE) {
+        if (activeBooster == ActiveBooster.MALLET) {
             selectedCluster = setOf(row to col)
             return
         }
-        val cluster = findCluster(row, col, tapped.flavor)
-        selectedCluster = if (cluster.size >= 2) cluster else emptySet()
+        selectedCluster = slideSegmentCells(row, col)
     }
 
+    private fun slideSegmentCells(row: Int, col: Int): Set<Pair<Int, Int>> {
+        if (!canSlideCell(row, col)) return emptySet()
+        val cells = mutableSetOf<Pair<Int, Int>>()
+        if (row == emptyRow) {
+            val step = if (col > emptyCol) 1 else -1
+            var c = emptyCol + step
+            while (true) {
+                cells.add(row to c)
+                if (c == col) break
+                c += step
+            }
+        } else if (col == emptyCol) {
+            val step = if (row > emptyRow) 1 else -1
+            var r = emptyRow + step
+            while (true) {
+                cells.add(r to col)
+                if (r == row) break
+                r += step
+            }
+        }
+        return cells
+    }
+
+    /**
+     * Handles either a Mallet booster tap OR sliding the candy/segment at (row, col)
+     * into the board's empty slot, then evaluates completed horizontal/vertical lines.
+     */
     fun tapCandy(row: Int, col: Int): CrunchOutcome? {
         if (isPaused || isGameOver || isStageCleared) return null
-        val clicked = grid.getOrNull(row)?.getOrNull(col) ?: return null
+        if (row !in 0 until rows || col !in 0 until cols) return null
 
         val useMallet = activeBooster == ActiveBooster.MALLET && malletCharges > 0
-        val cluster = if (useMallet) {
-            setOf(row to col)
-        } else if (clicked.power != SpecialPower.NONE) {
-            findCluster(row, col, clicked.flavor)
-        } else {
-            findCluster(row, col, clicked.flavor)
+        if (useMallet) {
+            val target = grid[row][col] ?: return null
+            malletCharges--
+            activeBooster = ActiveBooster.NONE
+            if (target.flavor == CandyFlavor.LICORICE_COIL) {
+                totalLicoriceCleared++
+            }
+            val bestFlavor = mostAbundantFlavor()
+            grid[row][col] = CandyItem(
+                id = nextId++,
+                flavor = bestFlavor,
+                power = SpecialPower.RAINBOW_TRUFFLE,
+                bouncePhase = 1f
+            )
+            spawnBurstEffects(setOf(row to col), row, col, 150)
+            score += 150
+
+            val malletOutcome = resolveMatchedLinesAfterMove(didSlide = false, isMalletTurn = true)
+            gridVersion++
+            return malletOutcome
         }
 
-        if (!useMallet && cluster.size < 2 && clicked.power == SpecialPower.NONE) {
+        if (!canSlideCell(row, col)) {
             selectedCluster = emptySet()
+            emptyPulseToken++
+            gridVersion++
             return null
         }
 
-        if (useMallet) {
-            malletCharges--
-            activeBooster = ActiveBooster.NONE
-        } else if (mode == GameMode.CLASSIC || mode == GameMode.DAILY) {
+        // Slide candies along the row or column toward (emptyRow, emptyCol)
+        if (row == emptyRow) {
+            val step = if (col > emptyCol) 1 else -1
+            var c = emptyCol
+            while (c != col) {
+                val srcC = c + step
+                val item = grid[row][srcC]
+                if (item != null) {
+                    item.offsetCol += step.toFloat()
+                    item.bouncePhase = 0.7f
+                }
+                grid[row][c] = item
+                c = srcC
+            }
+            grid[row][col] = null
+            emptyCol = col
+        } else {
+            val step = if (row > emptyRow) 1 else -1
+            var r = emptyRow
+            while (r != row) {
+                val srcR = r + step
+                val item = grid[srcR][col]
+                if (item != null) {
+                    item.offsetRow += step.toFloat()
+                    item.bouncePhase = 0.7f
+                }
+                grid[r][col] = item
+                r = srcR
+            }
+            grid[row][col] = null
+            emptyRow = row
+        }
+
+        if (mode == GameMode.DAILY) {
             movesLeft = (movesLeft - 1).coerceAtLeast(0)
         }
 
-        // Expand cluster with any triggered special candies (chain reactions!)
-        val toRemove = expandSpecialChain(cluster, clicked.flavor)
-        val triggeredSpecial = toRemove.size > cluster.size ||
-            toRemove.any { (r, c) -> grid[r][c]?.power != SpecialPower.NONE }
-
-        val count = toRemove.size
-        if (count > maxClusterCrunched) maxClusterCrunched = count
-        totalCrunchedLifetime += count
-
-        // Determine if this tap spawns a new special power-candy (only on regular multi-candy clusters)
-        val spawnedPower = if (!useMallet && clicked.power == SpecialPower.NONE) {
-            when {
-                cluster.size >= 9 -> SpecialPower.RAINBOW_TRUFFLE
-                cluster.size >= 7 -> SpecialPower.WRAPPED_BOMB
-                cluster.size >= 5 -> if (rng.nextBoolean()) SpecialPower.STRIPED_H else SpecialPower.STRIPED_V
-                else -> SpecialPower.NONE
-            }
-        } else {
-            SpecialPower.NONE
-        }
-
-        // Combo & Score Calculation
-        comboStreak++
-        if (mode == GameMode.TIMED) {
-            feverMultiplier = when {
-                comboStreak >= 6 -> 4
-                comboStreak >= 4 -> 3
-                comboStreak >= 2 -> 2
-                else -> 1
-            }
-            if (cluster.size >= 6) {
-                timeLeftSeconds += if (cluster.size >= 9) 5 else 3
-            }
-        } else {
-            feverMultiplier = 1
-        }
-
-        val bonusSpecialPts = if (triggeredSpecial) 150 else 0
-        val points = (count * (count - 1).coerceAtLeast(1) * 10 + bonusSpecialPts) * feverMultiplier
-        score += points
-
-        val label = when {
-            count <= 3 -> "Tasty!"
-            count <= 5 -> "Sweet!"
-            count <= 7 -> "Yummy!"
-            count <= 9 -> "Sugar Rush!"
-            count <= 11 -> "Bonbon Blast!"
-            else -> "Master Baker!"
-        }
-        currentComboLabel = label
-        comboBannerToken++
-
-        // Spawn particles & floating score popup
-        spawnBurstEffects(toRemove, row, col, points)
-
-        // Remove crunched candies (preserving tapped cell if spawning a special power-candy!)
-        for ((r, c) in toRemove) {
-            if (spawnedPower != SpecialPower.NONE && r == row && c == col) {
-                grid[r][c] = CandyItem(
-                    id = nextId++,
-                    flavor = clicked.flavor,
-                    power = spawnedPower,
-                    bouncePhase = 1f
-                )
-            } else {
-                grid[r][c] = null
-            }
-        }
-
-        // Apply physics per mode
-        val refillFromTop = (mode == GameMode.TIMED || mode == GameMode.ENDLESS)
-        applyGravityAndCollapse(refillFromTop = refillFromTop)
-
-        if (refillFromTop) {
-            ensurePlayableBoard()
-        } else {
-            evaluateFiniteBoardState()
-        }
+        val outcome = resolveMatchedLinesAfterMove(didSlide = true, isMalletTurn = false)
 
         selectedCluster = emptySet()
         boardTiltX = 0f
         boardTiltY = 0f
         gridVersion++
+        return outcome
+    }
+
+    private fun resolveMatchedLinesAfterMove(didSlide: Boolean, isMalletTurn: Boolean): CrunchOutcome {
+        var totalLinesThisTurn = 0
+        var totalCandiesThisTurn = 0
+        var totalPointsThisTurn = 0
+        var anySpecialTriggered = false
+        var wildcardUsed = false
+        var lastCenterR = rows / 2
+        var lastCenterC = cols / 2
+
+        var wave = 0
+        while (wave < 4) {
+            val matchedRows = mutableListOf<Int>()
+            val matchedCols = mutableListOf<Int>()
+
+            for (r in 0 until rows) {
+                if (isLineMatching((0 until cols).map { c -> grid[r][c] })) {
+                    matchedRows.add(r)
+                }
+            }
+            for (c in 0 until cols) {
+                if (isLineMatching((0 until rows).map { r -> grid[r][c] })) {
+                    matchedCols.add(c)
+                }
+            }
+
+            val lineCount = matchedRows.size + matchedCols.size
+            if (lineCount == 0) break
+
+            wave++
+            totalLinesThisTurn += lineCount
+
+            val baseLineCells = mutableSetOf<Pair<Int, Int>>()
+            matchedRows.forEach { r ->
+                for (c in 0 until cols) baseLineCells.add(r to c)
+            }
+            matchedCols.forEach { c ->
+                for (r in 0 until rows) baseLineCells.add(r to c)
+            }
+
+            if (baseLineCells.any { (r, c) -> grid[r][c]?.power == SpecialPower.RAINBOW_TRUFFLE }) {
+                wildcardUsed = true
+            }
+
+            val expandedCells = expandLineSpecialPowers(baseLineCells)
+            if (expandedCells.size > baseLineCells.size ||
+                baseLineCells.any { (r, c) ->
+                    val p = grid[r][c]?.power ?: SpecialPower.NONE
+                    p != SpecialPower.NONE && p != SpecialPower.RAINBOW_TRUFFLE
+                }
+            ) {
+                anySpecialTriggered = true
+            }
+
+            lastCenterR = matchedRows.firstOrNull() ?: (rows / 2)
+            lastCenterC = matchedCols.firstOrNull() ?: (cols / 2)
+
+            comboStreak++
+            if (mode == GameMode.TIMED) {
+                feverMultiplier = when {
+                    comboStreak >= 5 -> 4
+                    comboStreak >= 3 -> 3
+                    comboStreak >= 2 -> 2
+                    else -> 1
+                }
+                val bonusSecs = lineCount * 6
+                timeLeftSeconds += bonusSecs
+                if (timeLeftSeconds > maxTimeSeconds) maxTimeSeconds = timeLeftSeconds
+            } else {
+                feverMultiplier = 1
+            }
+
+            val wavePoints = (lineCount * 350 * lineCount +
+                (expandedCells.size - baseLineCells.size) * 40 +
+                (if (wildcardUsed) 120 else 0) +
+                (wave - 1) * 200) * feverMultiplier
+            score += wavePoints
+            totalPointsThisTurn += wavePoints
+            totalCandiesThisTurn += expandedCells.size
+
+            spawnBurstEffects(expandedCells, lastCenterR, lastCenterC, wavePoints)
+
+            // Replace cleared cells with new candies (preserving the 1 empty space)
+            for ((r, c) in expandedCells) {
+                val existing = grid[r][c]
+                if (existing?.flavor == CandyFlavor.LICORICE_COIL) {
+                    totalLicoriceCleared++
+                }
+                grid[r][c] = null
+            }
+
+            // Pick special gift candy when clearing 2+ lines simultaneously!
+            val giftCell = if (lineCount >= 2) expandedCells.firstOrNull() else null
+            for ((r, c) in expandedCells) {
+                if (r == emptyRow && c == emptyCol) continue
+                val spawnPower = when {
+                    giftCell != null && r == giftCell.first && c == giftCell.second ->
+                        if (rng.nextBoolean()) SpecialPower.WRAPPED_BOMB else SpecialPower.RAINBOW_TRUFFLE
+                    else -> rollRefillPower()
+                }
+                val flavor = pickRefillFlavorAvoidingInstantLicorice(r, c)
+                grid[r][c] = CandyItem(
+                    id = nextId++,
+                    flavor = flavor,
+                    power = spawnPower,
+                    offsetRow = -0.85f,
+                    bouncePhase = 1f
+                )
+            }
+        }
+
+        if (totalLinesThisTurn > 0) {
+            linesClearedSession += totalLinesThisTurn
+            totalLinesLifetime += totalLinesThisTurn
+            if (totalLinesThisTurn > maxLinesInSingleMove) {
+                maxLinesInSingleMove = totalLinesThisTurn
+            }
+            if (mode == GameMode.CLASSIC || mode == GameMode.DAILY) {
+                linesToGo = (linesToGo - totalLinesThisTurn).coerceAtLeast(0)
+            }
+
+            val label = when {
+                totalLinesThisTurn >= 3 || wave >= 3 -> "Master Baker!"
+                totalLinesThisTurn == 2 || anySpecialTriggered -> "Bonbon Blast!"
+                comboStreak >= 4 -> "Sugar Rush!"
+                comboStreak == 3 -> "Yummy!"
+                comboStreak == 2 -> "Sweet!"
+                else -> "Tasty!"
+            }
+            currentComboLabel = label
+            comboBannerToken++
+        } else if (didSlide && !isMalletTurn) {
+            // Sliding without completing a line resets timed fever streak only gradually; keep gentle
+            if (comboStreak > 0 && mode == GameMode.TIMED) {
+                comboStreak = (comboStreak - 1).coerceAtLeast(0)
+                feverMultiplier = when {
+                    comboStreak >= 5 -> 4
+                    comboStreak >= 3 -> 3
+                    comboStreak >= 2 -> 2
+                    else -> 1
+                }
+            }
+        }
+
+        ensureSolvableBoard()
+        evaluateBoardCompletion()
 
         val achievements = collectAchievements(
-            clusterCount = count,
-            spawnedPower = spawnedPower,
-            boardEmpty = countRemainingCandies() == 0
+            linesThisMove = totalLinesThisTurn,
+            wildcardUsed = wildcardUsed,
+            licoriceCleared = totalLicoriceCleared > 0
         )
 
         return CrunchOutcome(
-            crunchedCount = count,
-            pointsAwarded = points,
-            comboLabel = label,
-            triggeredSpecial = triggeredSpecial,
+            didSlide = didSlide,
+            linesCleared = totalLinesThisTurn,
+            crunchedCount = totalCandiesThisTurn,
+            pointsAwarded = totalPointsThisTurn,
+            comboLabel = if (totalLinesThisTurn > 0) currentComboLabel else "",
+            triggeredSpecial = anySpecialTriggered,
             stageClearedNow = isStageCleared,
             gameOverNow = isGameOver,
             unlockedAchievementIds = achievements
         )
     }
 
+    private fun evaluateBoardCompletion() {
+        when (mode) {
+            GameMode.CLASSIC -> {
+                if (linesToGo <= 0) {
+                    val timeBonus = timeLeftSeconds * 25
+                    if (timeBonus > 0) {
+                        score += timeBonus
+                        floatingPopups.add(
+                            FloatingScorePopup(
+                                xNorm = 0.5f,
+                                yNorm = 0.45f,
+                                text = "Time +$timeBonus!",
+                                color = Color(0xFFFFD54F)
+                            )
+                        )
+                    }
+                    isStageCleared = true
+                } else if (timeLeftSeconds <= 0) {
+                    isGameOver = true
+                }
+            }
+            GameMode.DAILY -> {
+                if (linesToGo <= 0) {
+                    val moveBonus = movesLeft * 40
+                    if (moveBonus > 0) {
+                        score += moveBonus
+                        floatingPopups.add(
+                            FloatingScorePopup(
+                                xNorm = 0.5f,
+                                yNorm = 0.45f,
+                                text = "Moves +$moveBonus!",
+                                color = Color(0xFFFFD54F)
+                            )
+                        )
+                    }
+                    isStageCleared = true
+                } else if (movesLeft <= 0) {
+                    isGameOver = true
+                }
+            }
+            GameMode.TIMED -> {
+                if (timeLeftSeconds <= 0) {
+                    isGameOver = true
+                }
+            }
+            GameMode.ENDLESS -> Unit
+        }
+    }
+
+    private fun isLineMatching(line: List<CandyItem?>): Boolean {
+        if (line.any { it == null }) return false
+        if (line.any { it!!.flavor == CandyFlavor.LICORICE_COIL }) return false
+        val distinctFlavors = line
+            .filter { it!!.power != SpecialPower.RAINBOW_TRUFFLE }
+            .map { it!!.flavor }
+            .distinct()
+        return distinctFlavors.size <= 1
+    }
+
+    private fun expandLineSpecialPowers(initial: Set<Pair<Int, Int>>): Set<Pair<Int, Int>> {
+        val result = initial.toMutableSet()
+        val queue = ArrayDeque<Pair<Int, Int>>(initial)
+        val processed = mutableSetOf<Pair<Int, Int>>()
+
+        while (queue.isNotEmpty()) {
+            val cell = queue.removeFirst()
+            if (!processed.add(cell)) continue
+            val item = grid[cell.first][cell.second] ?: continue
+            when (item.power) {
+                SpecialPower.STRIPED_H -> {
+                    for (c in 0 until cols) {
+                        if (grid[cell.first][c] != null && result.add(cell.first to c)) {
+                            queue.add(cell.first to c)
+                        }
+                    }
+                }
+                SpecialPower.STRIPED_V -> {
+                    for (r in 0 until rows) {
+                        if (grid[r][cell.second] != null && result.add(r to cell.second)) {
+                            queue.add(r to cell.second)
+                        }
+                    }
+                }
+                SpecialPower.WRAPPED_BOMB -> {
+                    for (dr in -1..1) {
+                        for (dc in -1..1) {
+                            val nr = cell.first + dr
+                            val nc = cell.second + dc
+                            if (nr in 0 until rows && nc in 0 until cols && grid[nr][nc] != null) {
+                                if (result.add(nr to nc)) queue.add(nr to nc)
+                            }
+                        }
+                    }
+                }
+                SpecialPower.RAINBOW_TRUFFLE, SpecialPower.NONE -> Unit
+            }
+        }
+        return result
+    }
+
     fun stepAnimations(dt: Float) {
-        val step = (dt * 10f).coerceIn(0.05f, 0.45f)
+        val step = (dt * 14f).coerceIn(0.08f, 0.55f)
         var changed = false
 
         for (r in 0 until rows) {
@@ -464,21 +746,21 @@ class GameEngine {
                 val item = grid[r][c] ?: continue
                 if (item.offsetRow != 0f) {
                     item.offsetRow *= (1f - step)
-                    if (kotlin.math.abs(item.offsetRow) < 0.015f) {
+                    if (abs(item.offsetRow) < 0.015f) {
                         item.offsetRow = 0f
-                        item.bouncePhase = 1f
+                        item.bouncePhase = 0.8f
                     }
                     changed = true
                 }
                 if (item.offsetCol != 0f) {
                     item.offsetCol *= (1f - step)
-                    if (kotlin.math.abs(item.offsetCol) < 0.015f) {
+                    if (abs(item.offsetCol) < 0.015f) {
                         item.offsetCol = 0f
                     }
                     changed = true
                 }
                 if (item.bouncePhase > 0f) {
-                    item.bouncePhase = (item.bouncePhase - dt * 4.2f).coerceAtLeast(0f)
+                    item.bouncePhase = (item.bouncePhase - dt * 4.5f).coerceAtLeast(0f)
                     changed = true
                 }
             }
@@ -526,272 +808,275 @@ class GameEngine {
         else -> 0
     }
 
+    private fun targetLicoriceCount(mode: GameMode, level: Int): Int = when (mode) {
+        GameMode.CLASSIC -> when {
+            level < 3 -> 0
+            level <= 4 -> 1
+            else -> 2
+        }
+        GameMode.DAILY -> 1
+        GameMode.TIMED -> 1
+        GameMode.ENDLESS -> 0
+    }
+
     private fun pickAssortment(mode: GameMode, level: Int, random: Random): List<CandyFlavor> {
-        val all = CandyFlavor.entries
         return when (mode) {
-            GameMode.CLASSIC -> when {
-                level == 1 -> listOf(
-                    CandyFlavor.CHERRY_BEAN,
-                    CandyFlavor.TANGERINE_DROP,
-                    CandyFlavor.LEMON_DROP,
-                    CandyFlavor.MINT_PILLOW,
-                    CandyFlavor.GRAPE_CLUSTER
-                )
-                level == 2 -> listOf(
-                    CandyFlavor.CHERRY_BEAN,
-                    CandyFlavor.TANGERINE_DROP,
-                    CandyFlavor.LEMON_DROP,
-                    CandyFlavor.MINT_PILLOW,
+            GameMode.CLASSIC -> when (level) {
+                1 -> listOf(
                     CandyFlavor.GRAPE_CLUSTER,
-                    CandyFlavor.BLUEBERRY_BONBON
-                )
-                level == 3 -> listOf(
                     CandyFlavor.CANDY_CORN,
-                    CandyFlavor.PEACH_HEART,
-                    CandyFlavor.BLUEBERRY_BONBON,
-                    CandyFlavor.MINT_PILLOW,
-                    CandyFlavor.GRAPE_CLUSTER,
-                    CandyFlavor.SWIRL_TAFFY
+                    CandyFlavor.CHERRY_BEAN
                 )
-                else -> all.shuffled(random).take(7)
+                2 -> listOf(
+                    CandyFlavor.BLUEBERRY_BONBON,
+                    CandyFlavor.LEMON_DROP,
+                    CandyFlavor.MINT_PILLOW
+                )
+                3 -> listOf(
+                    CandyFlavor.GRAPE_CLUSTER,
+                    CandyFlavor.CANDY_CORN,
+                    CandyFlavor.PEACH_HEART
+                )
+                4 -> listOf(
+                    CandyFlavor.CHERRY_BEAN,
+                    CandyFlavor.TANGERINE_DROP,
+                    CandyFlavor.BLUEBERRY_BONBON,
+                    CandyFlavor.MINT_PILLOW
+                )
+                5 -> listOf(
+                    CandyFlavor.SWIRL_TAFFY,
+                    CandyFlavor.LEMON_DROP,
+                    CandyFlavor.GRAPE_CLUSTER,
+                    CandyFlavor.CANDY_CORN
+                )
+                else -> regularFlavors.shuffled(random).take(if (level >= 7) 5 else 4)
             }
-            GameMode.DAILY -> all.shuffled(random).take(6)
+            GameMode.DAILY -> regularFlavors.shuffled(random).take(4)
             GameMode.TIMED -> listOf(
                 CandyFlavor.CHERRY_BEAN,
                 CandyFlavor.LEMON_DROP,
                 CandyFlavor.MINT_PILLOW,
-                CandyFlavor.GRAPE_CLUSTER,
-                CandyFlavor.BLUEBERRY_BONBON,
-                CandyFlavor.PEACH_HEART
+                CandyFlavor.BLUEBERRY_BONBON
             )
-            GameMode.ENDLESS -> all.shuffled(random).take(6)
+            GameMode.ENDLESS -> regularFlavors.shuffled(random).take(4)
         }
     }
 
     private fun setupTargets(mode: GameMode, level: Int, carryScore: Int) {
         val delta1 = when (mode) {
-            GameMode.CLASSIC -> 1200 + (level - 1) * 900
-            GameMode.DAILY -> 2200
-            GameMode.TIMED -> 3500
-            GameMode.ENDLESS -> 3000
+            GameMode.CLASSIC -> 1000 + (level - 1) * 500
+            GameMode.DAILY -> 1400
+            GameMode.TIMED -> 1800
+            GameMode.ENDLESS -> 2000
         }
         star1Target = carryScore + delta1
-        star2Target = carryScore + (delta1 * 1.85f).toInt()
-        star3Target = carryScore + (delta1 * 2.85f).toInt()
+        star2Target = carryScore + (delta1 * 1.8f).toInt()
+        star3Target = carryScore + (delta1 * 2.6f).toInt()
     }
 
-    private fun populateBoard() {
+    private fun populateBoard(licoriceCount: Int) {
+        emptyRow = rng.nextInt(rows)
+        emptyCol = rng.nextInt(cols)
+
         grid = Array(rows) { r ->
             Array(cols) { c ->
-                val flavor = activeAssortment[rng.nextInt(activeAssortment.size)]
-                CandyItem(
+                if (r == emptyRow && c == emptyCol) {
+                    null
+                } else {
+                    val flavor = activeAssortment[rng.nextInt(activeAssortment.size)]
+                    val power = if (rng.nextFloat() < 0.08f) SpecialPower.RAINBOW_TRUFFLE else SpecialPower.NONE
+                    CandyItem(
+                        id = nextId++,
+                        flavor = flavor,
+                        power = power,
+                        offsetRow = -(rows - r) * 0.35f,
+                        bouncePhase = 0.6f
+                    )
+                }
+            }
+        }
+
+        // Place Black Licorice blockers away from the empty slot
+        if (licoriceCount > 0) {
+            val candidates = mutableListOf<Pair<Int, Int>>()
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    if (r != emptyRow || c != emptyCol) candidates.add(r to c)
+                }
+            }
+            candidates.shuffle(rng)
+            var placed = 0
+            for ((r, c) in candidates) {
+                if (placed >= licoriceCount) break
+                grid[r][c] = CandyItem(
                     id = nextId++,
-                    flavor = flavor,
-                    offsetRow = -(rows - r) * 0.45f,
+                    flavor = CandyFlavor.LICORICE_COIL,
+                    power = SpecialPower.NONE,
                     bouncePhase = 0.6f
                 )
+                placed++
+            }
+        }
+
+        // Ensure the opening deal does NOT start with an already-completed line
+        breakPreMatchedLines()
+    }
+
+    private fun breakPreMatchedLines() {
+        for (pass in 0 until 8) {
+            var brokeAny = false
+            for (r in 0 until rows) {
+                if (isLineMatching((0 until cols).map { c -> grid[r][c] })) {
+                    val idx = rng.nextInt(cols)
+                    val cur = grid[r][idx]
+                    if (cur != null && cur.flavor != CandyFlavor.LICORICE_COIL) {
+                        val alt = activeAssortment.firstOrNull { it != cur.flavor } ?: activeAssortment.first()
+                        grid[r][idx] = cur.copy(flavor = alt, power = SpecialPower.NONE)
+                        brokeAny = true
+                    }
+                }
+            }
+            for (c in 0 until cols) {
+                if (isLineMatching((0 until rows).map { r -> grid[r][c] })) {
+                    val idx = rng.nextInt(rows)
+                    val cur = grid[idx][c]
+                    if (cur != null && cur.flavor != CandyFlavor.LICORICE_COIL) {
+                        val alt = activeAssortment.firstOrNull { it != cur.flavor } ?: activeAssortment.first()
+                        grid[idx][c] = cur.copy(flavor = alt, power = SpecialPower.NONE)
+                        brokeAny = true
+                    }
+                }
+            }
+            if (!brokeAny) break
+        }
+    }
+
+    private fun placeStarterPowerCandies(striped: Int, wrapped: Int, rainbow: Int) {
+        val powersToPlace = mutableListOf<SpecialPower>()
+        repeat(striped.coerceAtMost(2)) {
+            powersToPlace.add(if (rng.nextBoolean()) SpecialPower.STRIPED_H else SpecialPower.STRIPED_V)
+        }
+        repeat(wrapped.coerceAtMost(2)) {
+            powersToPlace.add(SpecialPower.WRAPPED_BOMB)
+        }
+        repeat(rainbow.coerceAtMost(2)) {
+            powersToPlace.add(SpecialPower.RAINBOW_TRUFFLE)
+        }
+        if (powersToPlace.isEmpty()) return
+
+        val coords = mutableListOf<Pair<Int, Int>>()
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val item = grid[r][c]
+                if (item != null && item.flavor != CandyFlavor.LICORICE_COIL) {
+                    coords.add(r to c)
+                }
+            }
+        }
+        coords.shuffle(rng)
+        powersToPlace.forEachIndexed { idx, power ->
+            if (idx < coords.size) {
+                val (r, c) = coords[idx]
+                val existing = grid[r][c] ?: return@forEachIndexed
+                grid[r][c] = existing.copy(power = power, bouncePhase = 1f)
             }
         }
     }
 
-    private fun findCluster(startR: Int, startC: Int, flavor: CandyFlavor): Set<Pair<Int, Int>> {
-        val visited = Array(rows) { BooleanArray(cols) }
-        val result = mutableSetOf<Pair<Int, Int>>()
-        val queue = ArrayDeque<Pair<Int, Int>>()
-        queue.add(startR to startC)
-        visited[startR][startC] = true
-
-        while (queue.isNotEmpty()) {
-            val (r, c) = queue.removeFirst()
-            result.add(r to c)
-            val neighbors = arrayOf(r - 1 to c, r + 1 to c, r to c - 1, r to c + 1)
-            for ((nr, nc) in neighbors) {
-                if (nr in 0 until rows && nc in 0 until cols && !visited[nr][nc]) {
-                    val neighbor = grid[nr][nc]
-                    if (neighbor != null && neighbor.flavor == flavor) {
-                        visited[nr][nc] = true
-                        queue.add(nr to nc)
-                    }
-                }
-            }
+    private fun rollRefillPower(): SpecialPower {
+        val roll = rng.nextFloat()
+        return when {
+            roll < 0.08f -> SpecialPower.RAINBOW_TRUFFLE
+            roll < 0.11f -> if (rng.nextBoolean()) SpecialPower.STRIPED_H else SpecialPower.STRIPED_V
+            roll < 0.13f -> SpecialPower.WRAPPED_BOMB
+            else -> SpecialPower.NONE
         }
-        return result
     }
 
-    private fun expandSpecialChain(initial: Set<Pair<Int, Int>>, primaryFlavor: CandyFlavor): Set<Pair<Int, Int>> {
-        val result = initial.toMutableSet()
-        val queue = ArrayDeque<Pair<Int, Int>>(initial)
-        val processedSpecials = mutableSetOf<Pair<Int, Int>>()
+    private fun pickRefillFlavorAvoidingInstantLicorice(r: Int, c: Int): CandyFlavor {
+        // Keep Black Licorice rare and bounded by level cap
+        val maxLicorice = targetLicoriceCount(mode, level)
+        if (maxLicorice > 0 && countLicoriceOnBoard() < maxLicorice && rng.nextFloat() < 0.06f) {
+            return CandyFlavor.LICORICE_COIL
+        }
+        return activeAssortment[rng.nextInt(activeAssortment.size)]
+    }
 
-        while (queue.isNotEmpty()) {
-            val cell = queue.removeFirst()
-            if (!processedSpecials.add(cell)) continue
-            val item = grid[cell.first][cell.second] ?: continue
-
-            when (item.power) {
-                SpecialPower.STRIPED_H -> {
-                    for (c in 0 until cols) {
-                        if (grid[cell.first][c] != null && result.add(cell.first to c)) {
-                            queue.add(cell.first to c)
-                        }
-                    }
-                }
-                SpecialPower.STRIPED_V -> {
-                    for (r in 0 until rows) {
-                        if (grid[r][cell.second] != null && result.add(r to cell.second)) {
-                            queue.add(r to cell.second)
-                        }
-                    }
-                }
-                SpecialPower.WRAPPED_BOMB -> {
-                    for (dr in -1..1) {
-                        for (dc in -1..1) {
-                            val nr = cell.first + dr
-                            val nc = cell.second + dc
-                            if (nr in 0 until rows && nc in 0 until cols && grid[nr][nc] != null) {
-                                if (result.add(nr to nc)) queue.add(nr to nc)
-                            }
-                        }
-                    }
-                }
-                SpecialPower.RAINBOW_TRUFFLE -> {
-                    val targetFlavor = if (item.flavor == primaryFlavor) mostAbundantFlavor() else item.flavor
-                    for (r in 0 until rows) {
-                        for (c in 0 until cols) {
-                            val candidate = grid[r][c]
-                            if (candidate != null && candidate.flavor == targetFlavor) {
-                                if (result.add(r to c)) queue.add(r to c)
-                            }
-                        }
-                    }
-                }
-                SpecialPower.NONE -> Unit
+    private fun countLicoriceOnBoard(): Int {
+        var count = 0
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                if (grid[r][c]?.flavor == CandyFlavor.LICORICE_COIL) count++
             }
         }
-        return result
+        return count
+    }
+
+    /**
+     * Ensures at least one regular flavor + Rainbow Wildcards sums to >= cols (6 or 7)
+     * so a full matching row or column is always mathematically solvable.
+     */
+    private fun ensureSolvableBoard() {
+        val needed = maxOf(rows, cols)
+        val counts = mutableMapOf<CandyFlavor, Int>()
+        var wildcards = 0
+        val convertibleCoords = mutableListOf<Pair<Int, Int>>()
+
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val item = grid[r][c] ?: continue
+                if (item.power == SpecialPower.RAINBOW_TRUFFLE) {
+                    wildcards++
+                } else if (item.flavor != CandyFlavor.LICORICE_COIL) {
+                    counts[item.flavor] = (counts[item.flavor] ?: 0) + 1
+                    convertibleCoords.add(r to c)
+                }
+            }
+        }
+
+        val bestFlavor = counts.maxByOrNull { it.value }?.key ?: activeAssortment.first()
+        val bestCount = (counts[bestFlavor] ?: 0) + wildcards
+        if (bestCount < needed) {
+            var deficit = needed - bestCount
+            convertibleCoords.shuffle(rng)
+            for ((r, c) in convertibleCoords) {
+                if (deficit <= 0) break
+                val item = grid[r][c] ?: continue
+                if (item.flavor != bestFlavor) {
+                    grid[r][c] = item.copy(flavor = bestFlavor)
+                    deficit--
+                }
+            }
+        }
     }
 
     private fun mostAbundantFlavor(): CandyFlavor {
         val counts = mutableMapOf<CandyFlavor, Int>()
         for (r in 0 until rows) {
             for (c in 0 until cols) {
-                val f = grid[r][c]?.flavor ?: continue
-                counts[f] = (counts[f] ?: 0) + 1
+                val item = grid[r][c] ?: continue
+                if (item.flavor != CandyFlavor.LICORICE_COIL && item.power != SpecialPower.RAINBOW_TRUFFLE) {
+                    counts[item.flavor] = (counts[item.flavor] ?: 0) + 1
+                }
             }
         }
         return counts.maxByOrNull { it.value }?.key ?: activeAssortment.first()
     }
 
-    private fun applyGravityAndCollapse(refillFromTop: Boolean) {
-        // 1. Vertical gravity
-        for (c in 0 until cols) {
-            var writeR = rows - 1
-            for (r in rows - 1 downTo 0) {
+    private fun spawnHelpfulRainbowWildcard() {
+        val coords = mutableListOf<Pair<Int, Int>>()
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
                 val item = grid[r][c]
-                if (item != null) {
-                    if (r != writeR) {
-                        item.offsetRow += (r - writeR).toFloat()
-                        grid[writeR][c] = item
-                        grid[r][c] = null
-                    }
-                    writeR--
-                }
-            }
-            if (refillFromTop) {
-                var dropDepth = 1
-                for (r in writeR downTo 0) {
-                    val flavor = activeAssortment[rng.nextInt(activeAssortment.size)]
-                    grid[r][c] = CandyItem(
-                        id = nextId++,
-                        flavor = flavor,
-                        offsetRow = -(writeR + 1 + dropDepth * 0.25f)
-                    )
-                    dropDepth++
+                if (item != null && item.power == SpecialPower.NONE && item.flavor != CandyFlavor.LICORICE_COIL) {
+                    coords.add(r to c)
                 }
             }
         }
-
-        // 2. Classic leftward column shift when not continuously refilling from top
-        if (!refillFromTop) {
-            var writeC = 0
-            for (c in 0 until cols) {
-                var hasAny = false
-                for (r in 0 until rows) {
-                    if (grid[r][c] != null) {
-                        hasAny = true
-                        break
-                    }
-                }
-                if (hasAny) {
-                    if (c != writeC) {
-                        for (r in 0 until rows) {
-                            val item = grid[r][c]
-                            if (item != null) {
-                                item.offsetCol += (c - writeC).toFloat()
-                            }
-                            grid[r][writeC] = item
-                            grid[r][c] = null
-                        }
-                    }
-                    writeC++
-                }
-            }
-        }
-    }
-
-    private fun evaluateFiniteBoardState() {
-        val remaining = countRemainingCandies()
-        val hasMoves = hasAnyValidCluster()
-
-        if (remaining == 0 || !hasMoves || movesLeft <= 0) {
-            // Award Clean Tray Bonus if <= 5 candies left
-            if (remaining <= 5) {
-                val bonus = (6 - remaining) * 180
-                score += bonus
-                floatingPopups.add(
-                    FloatingScorePopup(
-                        xNorm = 0.5f,
-                        yNorm = 0.45f,
-                        text = "Clean Tray +$bonus!",
-                        color = Color(0xFFFFD54F)
-                    )
-                )
-            }
-            if (mode == GameMode.CLASSIC && score >= star1Target) {
-                isStageCleared = true
-            } else if (mode == GameMode.DAILY && score >= star1Target) {
-                isStageCleared = true
-            } else {
-                isGameOver = true
-            }
-        }
-    }
-
-    private fun countRemainingCandies(): Int {
-        var total = 0
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                if (grid[r][c] != null) total++
-            }
-        }
-        return total
-    }
-
-    private fun hasAnyValidCluster(): Boolean {
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                val item = grid[r][c] ?: continue
-                if (item.power != SpecialPower.NONE) return true
-                if (r + 1 < rows && grid[r + 1][c]?.flavor == item.flavor) return true
-                if (c + 1 < cols && grid[r][c + 1]?.flavor == item.flavor) return true
-            }
-        }
-        return false
-    }
-
-    private fun ensurePlayableBoard() {
-        if (!hasAnyValidCluster()) {
-            shuffleRemainingCandies()
+        if (coords.isNotEmpty()) {
+            val (r, c) = coords[rng.nextInt(coords.size)]
+            val existing = grid[r][c] ?: return
+            grid[r][c] = existing.copy(power = SpecialPower.RAINBOW_TRUFFLE, bouncePhase = 1f)
         }
     }
 
@@ -814,14 +1099,7 @@ class GameEngine {
                 }
             }
         }
-        // Guarantee at least one adjacent pair
-        if (!hasAnyValidCluster()) {
-            val first = grid[0][0]
-            val second = grid[0][1]
-            if (first != null && second != null) {
-                grid[0][1] = second.copy(flavor = first.flavor, bouncePhase = 1f)
-            }
-        }
+        breakPreMatchedLines()
         gridVersion++
     }
 
@@ -862,17 +1140,17 @@ class GameEngine {
     }
 
     private fun collectAchievements(
-        clusterCount: Int,
-        spawnedPower: SpecialPower,
-        boardEmpty: Boolean
+        linesThisMove: Int,
+        wildcardUsed: Boolean,
+        licoriceCleared: Boolean
     ): List<String> {
         val unlocked = mutableListOf<String>()
-        if (totalCrunchedLifetime >= 10) unlocked.add("first_crunch")
-        if (clusterCount >= 6) unlocked.add("yummy_cluster")
-        if (clusterCount >= 10) unlocked.add("bonbon_master")
-        if (spawnedPower == SpecialPower.RAINBOW_TRUFFLE) unlocked.add("rainbow_truffle")
+        if (totalLinesLifetime >= 1) unlocked.add("first_crunch")
+        if (linesThisMove >= 2) unlocked.add("yummy_cluster")
+        if (totalLinesLifetime >= 10) unlocked.add("bonbon_master")
+        if (wildcardUsed && linesThisMove >= 1) unlocked.add("rainbow_truffle")
         if (score >= 5000) unlocked.add("high_roller")
-        if (boardEmpty) unlocked.add("clean_tray")
+        if (licoriceCleared) unlocked.add("clean_tray")
         if (mode == GameMode.DAILY && isStageCleared) unlocked.add("daily_baker")
         if (mode == GameMode.TIMED && feverMultiplier >= 3) unlocked.add("sugar_fever")
         return unlocked

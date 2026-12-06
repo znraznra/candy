@@ -150,7 +150,7 @@ fun ScoresScreen(viewModel: GameViewModel) {
                                             )
                                         )
                                         Text(
-                                            text = "${item.gridSize}x${item.gridSize} • Max Cluster ${item.maxCombo} • ${dateFormat.format(Date(item.timestamp))}",
+                                            text = "${item.gridSize}×${item.gridSize} • ${item.maxCombo} Lines • ${dateFormat.format(Date(item.timestamp))}",
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 color = palette.onSurfaceText.copy(alpha = 0.78f)
                                             )

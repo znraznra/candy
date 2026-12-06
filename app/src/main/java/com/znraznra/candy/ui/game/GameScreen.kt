@@ -13,14 +13,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,11 +31,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,6 +50,7 @@ import com.znraznra.candy.ui.components.*
 import com.znraznra.candy.ui.theme.CandyParlorPalette
 import com.znraznra.candy.ui.theme.LocalCandyPalette
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.sin
 
 @Composable
@@ -67,7 +67,7 @@ fun GameScreen(viewModel: GameViewModel) {
         }
     }
 
-    // 60fps animation frame loop for gravity drops, column shifts, bounce & 3D particles
+    // 60fps animation frame loop for smooth sliding tiles, landing bounce & 3D particles
     LaunchedEffect(Unit) {
         var lastNanos = 0L
         while (true) {
@@ -89,6 +89,17 @@ fun GameScreen(viewModel: GameViewModel) {
             showComboBanner = false
         }
     }
+
+    var emptyHintPulse by remember { mutableStateOf(false) }
+    LaunchedEffect(engine.emptyPulseToken) {
+        if (engine.emptyPulseToken > 0) {
+            emptyHintPulse = true
+            delay(380L)
+            emptyHintPulse = false
+        }
+    }
+
+    val usesLicoriceFuse = engine.mode == GameMode.CLASSIC || engine.mode == GameMode.TIMED
 
     Box(modifier = Modifier.fillMaxSize()) {
         MagicalCandyKingdomBackdrop(reducedMotion = viewModel.reducedMotion)
@@ -116,23 +127,46 @@ fun GameScreen(viewModel: GameViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .weight(1.35f)
                             .fillMaxHeight(),
-                        contentAlignment = Alignment.Center
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Candy3DBoardTray(
-                            viewModel = viewModel,
-                            engine = engine,
-                            palette = palette,
-                            showComboBanner = showComboBanner,
-                            onHaptic = {
-                                if (viewModel.hapticsEnabled) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Candy3DBoardTray(
+                                viewModel = viewModel,
+                                engine = engine,
+                                palette = palette,
+                                showComboBanner = showComboBanner,
+                                emptyHintPulse = emptyHintPulse,
+                                onHaptic = { strong ->
+                                    if (viewModel.hapticsEnabled) {
+                                        haptic.performHapticFeedback(
+                                            if (strong) HapticFeedbackType.LongPress
+                                            else HapticFeedbackType.TextHandleMove
+                                        )
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
+                        if (usesLicoriceFuse) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            RedLicoriceTimerBar(
+                                timeLeftSeconds = engine.timeLeftSeconds,
+                                maxTimeSeconds = engine.maxTimeSeconds,
+                                palette = palette,
+                                modifier = Modifier
+                                    .fillMaxWidth(0.88f)
+                                    .testTag("red_licorice_timer")
+                            )
+                        }
                     }
 
                     // Classic Super Candy Cruncher fluted cupcake-liner side HUD panel
@@ -158,7 +192,7 @@ fun GameScreen(viewModel: GameViewModel) {
                             }
                         }
 
-                        CupcakeMedallion(modifier = Modifier.size(134.dp)) {
+                        CupcakeMedallion(modifier = Modifier.size(142.dp)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = "SCORE",
@@ -166,17 +200,17 @@ fun GameScreen(viewModel: GameViewModel) {
                                 )
                                 Candy3DText(
                                     text = "${engine.score}",
-                                    height = 32.dp,
+                                    height = 30.dp,
                                     fontSizeRatio = 0.72f
                                 )
+                                val objectiveLine = when (engine.mode) {
+                                    GameMode.CLASSIC -> "Lvl ${engine.level} • To Go: ${engine.linesToGo}"
+                                    GameMode.DAILY -> "To Go: ${engine.linesToGo} • ${engine.movesLeft} moves"
+                                    GameMode.TIMED -> "Lines: ${engine.linesClearedSession} • x${engine.feverMultiplier}"
+                                    GameMode.ENDLESS -> "Lines Crunched: ${engine.linesClearedSession}"
+                                }
                                 Text(
-                                    text = if (engine.mode == GameMode.TIMED) {
-                                        "${engine.timeLeftSeconds}s • x${engine.feverMultiplier}"
-                                    } else if (engine.mode == GameMode.ENDLESS) {
-                                        "Zen Mode"
-                                    } else {
-                                        "Lvl ${engine.level} • ${engine.movesLeft} moves"
-                                    },
+                                    text = objectiveLine,
                                     style = MaterialTheme.typography.labelSmall.copy(color = Color.White)
                                 )
                             }
@@ -227,7 +261,7 @@ fun GameScreen(viewModel: GameViewModel) {
 
                     // Striped Bakery Top HUD
                     BakeryStripedCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -297,23 +331,32 @@ fun GameScreen(viewModel: GameViewModel) {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val statusText = when (engine.mode) {
-                                    GameMode.TIMED -> "Time: ${engine.timeLeftSeconds}s  (x${engine.feverMultiplier})"
-                                    GameMode.ENDLESS -> "Relax & Crunch"
-                                    else -> "Moves: ${engine.movesLeft}"
+                                val leftStatus = when (engine.mode) {
+                                    GameMode.CLASSIC -> "To Go: ${engine.linesToGo} lines"
+                                    GameMode.TIMED -> "Lines: ${engine.linesClearedSession} (x${engine.feverMultiplier})"
+                                    GameMode.DAILY -> "To Go: ${engine.linesToGo} • ${engine.movesLeft} slides"
+                                    GameMode.ENDLESS -> "Lines Crunched: ${engine.linesClearedSession}"
+                                }
+                                val rightStatus = when (engine.mode) {
+                                    GameMode.CLASSIC, GameMode.TIMED -> "Fuse: ${engine.timeLeftSeconds}s"
+                                    else -> "Goal: ${engine.star1Target}"
                                 }
                                 Text(
-                                    text = statusText,
+                                    text = leftStatus,
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         color = palette.onSurfaceText,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                 )
                                 Text(
-                                    text = "Goal: ${engine.star1Target}",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        color = palette.primaryAccent,
-                                        fontWeight = FontWeight.Bold
+                                    text = rightStatus,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        color = if (usesLicoriceFuse && engine.timeLeftSeconds <= 15) {
+                                            Color(0xFFD32F2F)
+                                        } else {
+                                            palette.primaryAccent
+                                        },
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                 )
                             }
@@ -327,25 +370,58 @@ fun GameScreen(viewModel: GameViewModel) {
                         }
                     }
 
-                    // 3D Magical Fantasy Board Tray
-                    Box(
+                    // 3D 6x6 Super Candy Cruncher Board Tray + Red Licorice Fuse Timer
+                    Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Candy3DBoardTray(
-                            viewModel = viewModel,
-                            engine = engine,
-                            palette = palette,
-                            showComboBanner = showComboBanner,
-                            onHaptic = {
-                                if (viewModel.hapticsEnabled) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Candy3DBoardTray(
+                                viewModel = viewModel,
+                                engine = engine,
+                                palette = palette,
+                                showComboBanner = showComboBanner,
+                                emptyHintPulse = emptyHintPulse,
+                                onHaptic = { strong ->
+                                    if (viewModel.hapticsEnabled) {
+                                        haptic.performHapticFeedback(
+                                            if (strong) HapticFeedbackType.LongPress
+                                            else HapticFeedbackType.TextHandleMove
+                                        )
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
+
+                        if (usesLicoriceFuse) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            RedLicoriceTimerBar(
+                                timeLeftSeconds = engine.timeLeftSeconds,
+                                maxTimeSeconds = engine.maxTimeSeconds,
+                                palette = palette,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("red_licorice_timer")
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Slide rows or columns into the empty space to match ${engine.cols} in a line!",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = palette.onSurfaceText.copy(alpha = 0.78f),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
                     }
 
                     // Bottom Booster Tray
@@ -358,7 +434,7 @@ fun GameScreen(viewModel: GameViewModel) {
         if (engine.isPaused) {
             ParlorModalOverlay(
                 title = "Parlor Paused",
-                subtitle = "Take a sweet breather!",
+                subtitle = "Slide candies into the open space to line up ${engine.cols} in a row!",
                 primaryLabel = "Resume",
                 onPrimary = { engine.togglePause() },
                 secondaryLabel = "Back to Menu",
@@ -388,8 +464,8 @@ fun GameScreen(viewModel: GameViewModel) {
         // Game Over Overlay
         if (engine.isGameOver) {
             ParlorModalOverlay(
-                title = if (engine.mode == GameMode.TIMED) "Time's Up!" else "No More Pairs!",
-                subtitle = "Final Score: ${engine.score}  •  Best Cluster: ${engine.maxClusterCrunched}",
+                title = if (engine.mode == GameMode.DAILY) "Out of Slides!" else "Fuse Burned Out!",
+                subtitle = "Final Score: ${engine.score}  •  Lines Cleared: ${engine.linesClearedSession}",
                 primaryLabel = "Play Again",
                 onPrimary = { engine.startNewSession(engine.mode, viewModel.preferredGridSize) },
                 secondaryLabel = "Parlor Menu",
@@ -400,12 +476,87 @@ fun GameScreen(viewModel: GameViewModel) {
 }
 
 @Composable
+private fun RedLicoriceTimerBar(
+    timeLeftSeconds: Int,
+    maxTimeSeconds: Int,
+    palette: CandyParlorPalette,
+    modifier: Modifier = Modifier
+) {
+    val fraction = if (maxTimeSeconds > 0) {
+        (timeLeftSeconds.toFloat() / maxTimeSeconds.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    val animatedFraction by animateFloatAsState(
+        targetValue = fraction,
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "licorice_burn"
+    )
+
+    Box(
+        modifier = modifier
+            .height(22.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(palette.boardFrameInner)
+            .border(2.dp, palette.frostingTrim.copy(alpha = 0.85f), RoundedCornerShape(11.dp))
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val ropeH = size.height
+            val ropeW = size.width * animatedFraction
+            if (ropeW > 4f) {
+                // Licorice stick shadow & glossy crimson twisted body
+                drawRoundRect(
+                    color = Color(0xFF7B0018),
+                    topLeft = Offset(0f, 2f),
+                    size = Size(ropeW, ropeH - 1f),
+                    cornerRadius = CornerRadius(ropeH / 2f, ropeH / 2f)
+                )
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(Color(0xFFFF6E8A), Color(0xFFE5123D), Color(0xFFA00020))
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(ropeW, ropeH - 2f),
+                    cornerRadius = CornerRadius(ropeH / 2f, ropeH / 2f)
+                )
+                // Diagonal twisted ridges along the red licorice stick
+                val step = 10.dp.toPx()
+                var x = 4.dp.toPx()
+                while (x < ropeW - 6f) {
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.28f),
+                        start = Offset(x, 1f),
+                        end = Offset((x + step * 0.45f).coerceAtMost(ropeW - 2f), ropeH - 3f),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    x += step
+                }
+                // Glowing sugar spark at burning tip
+                drawCircle(
+                    color = Color(0xFFFFF176),
+                    radius = ropeH * 0.45f,
+                    center = Offset(ropeW, ropeH / 2f)
+                )
+                drawCircle(
+                    color = Color(0xFFFF6D00),
+                    radius = ropeH * 0.26f,
+                    center = Offset(ropeW, ropeH / 2f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun Candy3DBoardTray(
     viewModel: GameViewModel,
     engine: GameEngine,
     palette: CandyParlorPalette,
     showComboBanner: Boolean,
-    onHaptic: () -> Unit
+    emptyHintPulse: Boolean,
+    onHaptic: (strong: Boolean) -> Unit
 ) {
     val density = LocalDensity.current.density
     val tiltX by animateFloatAsState(
@@ -419,7 +570,6 @@ private fun Candy3DBoardTray(
         label = "tilt_y"
     )
 
-    // Observe gridVersion so frame loop updates redraw the Canvas cleanly
     val frameTick = engine.gridVersion
 
     BoxWithConstraints(
@@ -439,32 +589,67 @@ private fun Candy3DBoardTray(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(engine.rows, engine.cols, engine.mode) {
-                    detectTapGestures(
-                        onPress = { offset ->
-                            val pad = 16.dp.toPx()
-                            val innerW = (size.width - pad * 2).coerceAtLeast(1f)
-                            val innerH = (size.height - pad * 2).coerceAtLeast(1f)
-                            val cellW = innerW / engine.cols
-                            val cellH = innerH / engine.rows
-                            val c = ((offset.x - pad) / cellW).toInt().coerceIn(0, engine.cols - 1)
-                            val r = ((offset.y - pad) / cellH).toInt().coerceIn(0, engine.rows - 1)
-                            engine.updatePressPreview(
-                                row = r,
-                                col = c,
-                                normX = (offset.x / size.width).coerceIn(0f, 1f),
-                                normY = (offset.y / size.height).coerceIn(0f, 1f)
-                            )
-                            val released = tryAwaitRelease()
-                            if (released) {
-                                val outcome = viewModel.handleTapCandy(r, c)
-                                if (outcome != null) onHaptic()
+                    val slopPx = 16.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val pad = 14.dp.toPx()
+                        val innerW = (size.width - pad * 2).coerceAtLeast(1f)
+                        val innerH = (size.height - pad * 2).coerceAtLeast(1f)
+                        val cellW = innerW / engine.cols
+                        val cellH = innerH / engine.rows
+                        val r = ((down.position.y - pad) / cellH).toInt().coerceIn(0, engine.rows - 1)
+                        val c = ((down.position.x - pad) / cellW).toInt().coerceIn(0, engine.cols - 1)
+
+                        engine.updatePressPreview(
+                            row = r,
+                            col = c,
+                            normX = (down.position.x / size.width).coerceIn(0f, 1f),
+                            normY = (down.position.y / size.height).coerceIn(0f, 1f)
+                        )
+
+                        var gestureConsumed = false
+                        var totalDx = 0f
+                        var totalDy = 0f
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (!gestureConsumed) {
+                                    val outcome = viewModel.handleTapCandy(r, c)
+                                    if (outcome != null) {
+                                        onHaptic(outcome.linesCleared > 0)
+                                    }
+                                }
+                                break
                             }
-                            engine.updatePressPreview(null, null)
+
+                            val delta = change.position - change.previousPosition
+                            totalDx += delta.x
+                            totalDy += delta.y
+
+                            if (!gestureConsumed && engine.activeBooster != ActiveBooster.MALLET &&
+                                (abs(totalDx) > slopPx || abs(totalDy) > slopPx)
+                            ) {
+                                val canHorizontal = r == engine.emptyRow && c != engine.emptyCol &&
+                                    abs(totalDx) > abs(totalDy) && totalDx * (engine.emptyCol - c) > 0f
+                                val canVertical = c == engine.emptyCol && r != engine.emptyRow &&
+                                    abs(totalDy) > abs(totalDx) && totalDy * (engine.emptyRow - r) > 0f
+
+                                if (canHorizontal || canVertical) {
+                                    val outcome = viewModel.handleTapCandy(r, c)
+                                    if (outcome != null) {
+                                        onHaptic(outcome.linesCleared > 0)
+                                    }
+                                    gestureConsumed = true
+                                    change.consume()
+                                }
+                            }
                         }
-                    )
+                        engine.updatePressPreview(null, null)
+                    }
                 }
         ) {
-            // Read frameTick inside Canvas draw scope so recomposition/invalidation tracks animations
             @Suppress("UNUSED_VARIABLE")
             val tick = frameTick
 
@@ -491,7 +676,6 @@ private fun Candy3DBoardTray(
                 cornerRadius = CornerRadius(cornerR, cornerR)
             )
 
-            // Peppermint candy-cane striped frame trim along border
             drawCandyCaneBorderTrim(
                 size = size,
                 cornerR = cornerR,
@@ -500,7 +684,6 @@ private fun Candy3DBoardTray(
                 strokeWidth = 6.dp.toPx()
             )
 
-            // Piped pastel frosting inner frame
             drawRoundRect(
                 color = palette.frostingTrim.copy(alpha = 0.85f),
                 topLeft = Offset(framePad * 0.55f, framePad * 0.55f),
@@ -509,7 +692,7 @@ private fun Candy3DBoardTray(
                 style = Stroke(width = 3.dp.toPx())
             )
 
-            // 2. Inner recessed slate tray + checkerboard tiles
+            // 2. Inner recessed tray + slidable lane highlights + empty slot marker
             drawRoundRect(
                 color = palette.boardFrameInner,
                 topLeft = Offset(innerLeft - 2f, innerTop - 2f),
@@ -519,23 +702,56 @@ private fun Candy3DBoardTray(
 
             val cellW = innerW / engine.cols
             val cellH = innerH / engine.rows
-            val tileGap = 1.5.dp.toPx()
+            val tileGap = 2.dp.toPx()
 
             for (r in 0 until engine.rows) {
                 for (c in 0 until engine.cols) {
                     val tx = innerLeft + c * cellW + tileGap
                     val ty = innerTop + r * cellH + tileGap
-                    val tileColor = if ((r + c) % 2 == 0) palette.tileDark else palette.tileLight
-                    drawRoundRect(
-                        color = tileColor,
-                        topLeft = Offset(tx, ty),
-                        size = Size(cellW - tileGap * 2f, cellH - tileGap * 2f),
-                        cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-                    )
+                    val tileW = cellW - tileGap * 2f
+                    val tileH = cellH - tileGap * 2f
+                    val isEmpty = (r == engine.emptyRow && c == engine.emptyCol)
+                    val isSlidableLane = (r == engine.emptyRow || c == engine.emptyCol)
+
+                    if (isEmpty) {
+                        // Recessed empty slot indicator
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = 0.36f),
+                            topLeft = Offset(tx, ty),
+                            size = Size(tileW, tileH),
+                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                        )
+                        drawRoundRect(
+                            color = if (emptyHintPulse) palette.goldAccent else palette.frostingTrim.copy(alpha = 0.65f),
+                            topLeft = Offset(tx + 2.dp.toPx(), ty + 2.dp.toPx()),
+                            size = Size(tileW - 4.dp.toPx(), tileH - 4.dp.toPx()),
+                            cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx()),
+                            style = Stroke(
+                                width = if (emptyHintPulse) 3.dp.toPx() else 1.8.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                            )
+                        )
+                    } else {
+                        val baseColor = if ((r + c) % 2 == 0) palette.tileDark else palette.tileLight
+                        drawRoundRect(
+                            color = baseColor,
+                            topLeft = Offset(tx, ty),
+                            size = Size(tileW, tileH),
+                            cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx())
+                        )
+                        if (isSlidableLane) {
+                            drawRoundRect(
+                                color = palette.frostingTrim.copy(alpha = 0.14f),
+                                topLeft = Offset(tx, ty),
+                                size = Size(tileW, tileH),
+                                cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx())
+                            )
+                        }
+                    }
                 }
             }
 
-            // 3. Painter's-algorithm 3D candies (top-to-bottom depth sorting)
+            // 3. Painter's-algorithm 3D candies (reusing all sculpted 3D candy designs!)
             val pulsePhase = if (viewModel.reducedMotion) 0f else (System.currentTimeMillis() % 1000L) / 1000f
             for (r in 0 until engine.rows) {
                 for (c in 0 until engine.cols) {
@@ -545,10 +761,9 @@ private fun Candy3DBoardTray(
                     val isSelected = engine.selectedCluster.contains(r to c)
                     val zLift = if (isSelected) 1.0f else 0.0f
 
-                    // Squash-and-stretch spring on landing
                     val bounce = if (viewModel.reducedMotion) 0f else item.bouncePhase
-                    val stretchY = 1f - sin(bounce * Math.PI.toFloat()) * 0.14f
-                    val stretchX = 1f + sin(bounce * Math.PI.toFloat()) * 0.12f
+                    val stretchY = 1f - sin(bounce * Math.PI.toFloat()) * 0.12f
+                    val stretchX = 1f + sin(bounce * Math.PI.toFloat()) * 0.10f
 
                     draw3DCandyPiece(
                         flavor = item.flavor,
@@ -713,9 +928,9 @@ private fun BoosterBar(
                     .testTag("booster_shuffle")
             )
             val extraText = when (engine.mode) {
-                GameMode.TIMED -> "+15s (${engine.extraCharges})"
-                GameMode.ENDLESS -> "Mix (${engine.extraCharges})"
-                else -> "+5 Moves (${engine.extraCharges})"
+                GameMode.CLASSIC, GameMode.TIMED -> "+15s (${engine.extraCharges})"
+                GameMode.DAILY -> "+10 Slides (${engine.extraCharges})"
+                GameMode.ENDLESS -> "Wildcard (${engine.extraCharges})"
             }
             BoosterPill(
                 label = extraText,
@@ -766,6 +981,7 @@ private fun BoosterPill(
     ) {
         Text(
             text = label,
+            maxLines = 1,
             style = MaterialTheme.typography.labelMedium.copy(
                 color = Color.White,
                 fontWeight = FontWeight.ExtraBold,

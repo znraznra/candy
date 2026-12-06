@@ -106,7 +106,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     var highContrastOutlines by mutableStateOf(prefs.getBoolean("high_contrast_outlines", false))
         private set
 
-    var preferredGridSize by mutableIntStateOf(prefs.getInt("grid_size", 10))
+    var preferredGridSize by mutableIntStateOf(prefs.getInt("cruncher_grid_size", 6).coerceIn(6, 7))
         private set
 
     var unlockedToastTitle by mutableStateOf<String?>(null)
@@ -125,12 +125,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     private val defaultAchievements = listOf(
-        AchievementEntity("first_crunch", "Sweet Beginning", "Crunch 10 candies in the parlor"),
-        AchievementEntity("yummy_cluster", "Yummy! Maker", "Crunch a cluster of 6+ matching candies"),
-        AchievementEntity("bonbon_master", "Bonbon Blast!", "Crunch 10+ candies in a single tap"),
-        AchievementEntity("rainbow_truffle", "Rainbow Truffle", "Craft a Sprinkle Truffle from 9+ candies"),
+        AchievementEntity("first_crunch", "Sweet Beginning", "Crunch your first full line of matching candies"),
+        AchievementEntity("yummy_cluster", "Double Line Chef", "Crunch 2 lines in a single slide"),
+        AchievementEntity("bonbon_master", "Master Cruncher", "Crunch 10 total lines in a session"),
+        AchievementEntity("rainbow_truffle", "Wildcard Magic", "Complete a line using a Rainbow Truffle wildcard"),
         AchievementEntity("high_roller", "Parlor VIP", "Reach 5,000 points in one session"),
-        AchievementEntity("clean_tray", "Clean Tray Chef", "Empty the entire confectionery tray"),
+        AchievementEntity("clean_tray", "Licorice Buster", "Blast away a Black Licorice blocker"),
         AchievementEntity("daily_baker", "Daily Confectioner", "Complete a Daily Puzzle Challenge"),
         AchievementEntity("sugar_fever", "Sugar Rush Fever", "Hit a 3x multiplier in Timed Sugar Rush")
     )
@@ -254,8 +254,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setGridSize(size: Int) {
-        preferredGridSize = size.coerceIn(10, 12)
-        prefs.edit().putInt("grid_size", preferredGridSize).apply()
+        preferredGridSize = size.coerceIn(6, 7)
+        prefs.edit().putInt("cruncher_grid_size", preferredGridSize).apply()
     }
 
     fun startGame(mode: GameMode) {
@@ -306,10 +306,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun handleTapCandy(row: Int, col: Int): CrunchOutcome? {
         val outcome = engine.tapCandy(row, col) ?: return null
-        if (outcome.triggeredSpecial) {
-            audioManager.playPowerBlast()
-        } else {
-            audioManager.playCrunch(outcome.crunchedCount, engine.comboStreak)
+        if (outcome.linesCleared > 0) {
+            if (outcome.triggeredSpecial || outcome.linesCleared >= 2) {
+                audioManager.playPowerBlast()
+            } else {
+                audioManager.playCrunch(outcome.crunchedCount, engine.comboStreak)
+            }
+        } else if (outcome.didSlide) {
+            audioManager.playSlide()
         }
         if (outcome.stageClearedNow) {
             audioManager.playVictory()
@@ -327,7 +331,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (engine.score <= 0) return
         val modeTitle = engine.mode.title
         val finalScore = engine.score
-        val maxCombo = engine.maxClusterCrunched
+        val maxCombo = engine.linesClearedSession.coerceAtLeast(engine.maxLinesInSingleMove)
         val stars = engine.currentStars().coerceAtLeast(1)
         val gridSize = engine.rows
         val levelReached = engine.level
